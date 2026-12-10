@@ -4,6 +4,7 @@ import com.finance.domain.entity.TransactionEntity
 import com.finance.domain.repository.TransactionRepository
 import com.finance.infraestructure.persistence.mapper.TransactionMapper
 import org.springframework.stereotype.Repository
+import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.UUID
@@ -34,6 +35,57 @@ class TransactionRepositoryImpl(
     override fun findByCategoryId(categoryId: UUID): List<TransactionEntity> {
         return springDataTransactionRepository.findByCategoryId(categoryId)
             .map { mapper.toDomain(it) }
+    }
+
+    override fun findByCategoryIdIn(categoryIds: Collection<UUID>): List<TransactionEntity> {
+        if (categoryIds.isEmpty()) return emptyList()
+        return springDataTransactionRepository.findByCategoryIdIn(categoryIds)
+            .map { mapper.toDomain(it) }
+    }
+
+    override fun findByCategoryIdInOrGeneralCategoryId(
+        categoryIds: Collection<UUID>,
+        generalCategoryId: UUID
+    ): List<TransactionEntity> {
+        if (categoryIds.isEmpty()) return findByGeneralCategoryId(generalCategoryId)
+        return springDataTransactionRepository
+            .findByCategoryIdInOrGeneralCategoryId(categoryIds, generalCategoryId)
+            .map { mapper.toDomain(it) }
+    }
+
+    override fun findByGeneralCategoryId(generalCategoryId: UUID): List<TransactionEntity> {
+        return springDataTransactionRepository.findByGeneralCategoryId(generalCategoryId)
+            .map { mapper.toDomain(it) }
+    }
+
+    override fun findByCategoryIdIsNotNullAndGeneralCategoryIdIsNull(): List<TransactionEntity> {
+        return springDataTransactionRepository.findByCategoryIdIsNotNullAndGeneralCategoryIdIsNull()
+            .map { mapper.toDomain(it) }
+    }
+
+    @Transactional
+    override fun clearCategoryId(categoryId: UUID) {
+        springDataTransactionRepository.clearCategoryId(categoryId)
+    }
+
+    @Transactional
+    override fun clearCategoryReferences(categoryId: UUID) {
+        springDataTransactionRepository.clearCategoryReferences(categoryId)
+    }
+
+    @Transactional
+    override fun fallbackSpecificCategoryToGeneral(specificCategoryId: UUID, generalCategoryId: UUID) {
+        springDataTransactionRepository.fallbackSpecificCategoryToGeneral(specificCategoryId, generalCategoryId)
+    }
+
+    @Transactional
+    override fun updateGeneralCategoryForCategory(categoryId: UUID, newGeneralCategoryId: UUID) {
+        springDataTransactionRepository.updateGeneralCategoryForCategory(categoryId, newGeneralCategoryId)
+    }
+
+    @Transactional
+    override fun reassignCategory(fromCategoryId: UUID, toCategoryId: UUID) {
+        springDataTransactionRepository.reassignCategory(fromCategoryId, toCategoryId)
     }
 
     override fun findByDestinationAccountId(destinationAccountId: UUID): List<TransactionEntity> {
@@ -77,6 +129,28 @@ class TransactionRepositoryImpl(
 
     override fun findFutureTransactionsByGroupId(groupId: UUID, date: LocalDate): List<TransactionEntity> {
         return springDataTransactionRepository.findFutureTransactionsByGroupId(groupId, date)
+            .map { mapper.toDomain(it) }
+    }
+
+    override fun findFutureTransactionsInGroup(
+        groupId: UUID,
+        date: LocalDate,
+        installmentNumber: Int?
+    ): List<TransactionEntity> {
+        val entities = if (installmentNumber != null) {
+            springDataTransactionRepository.findFutureTransactionsInGroupAfterInstallment(
+                groupId = groupId,
+                date = date,
+                installmentNumber = installmentNumber
+            )
+        } else {
+            springDataTransactionRepository.findFutureTransactionsByGroupId(groupId, date)
+        }
+        return entities.map { mapper.toDomain(it) }
+    }
+
+    override fun findByRecurrenceGroupIdOrderByInstallmentNumberAscDateAsc(groupId: UUID): List<TransactionEntity> {
+        return springDataTransactionRepository.findByRecurrenceGroupIdOrderByInstallmentNumberAscDateAsc(groupId)
             .map { mapper.toDomain(it) }
     }
 

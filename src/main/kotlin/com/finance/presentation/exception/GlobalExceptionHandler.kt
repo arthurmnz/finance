@@ -18,6 +18,7 @@ import com.finance.domain.exception.UnauthorizedException
 import com.finance.domain.exception.UserAlreadyExistsException
 import com.finance.domain.exception.UserNotFoundException
 import com.finance.domain.exception.CategoryNotFoundException
+import com.finance.domain.exception.InvalidCategoryException
 import com.finance.domain.exception.TransactionNotFoundException
 import com.finance.domain.exception.InvalidTransactionException
 import com.finance.domain.exception.RateLimitExceededException
@@ -29,8 +30,10 @@ import org.springframework.http.converter.HttpMessageNotReadableException
 import org.springframework.web.HttpRequestMethodNotSupportedException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import org.springframework.web.servlet.NoHandlerFoundException
 import org.springframework.web.servlet.resource.NoResourceFoundException
+import java.time.DateTimeException
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -167,7 +170,7 @@ class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(AccountNotFoundException::class, CreditCardNotFoundException::class)
-    fun handleAccountNotFound(ex: AccountNotFoundException): ResponseEntity<ErrorResponse> {
+    fun handleAccountNotFound(ex: Exception): ResponseEntity<ErrorResponse> {
         val error = ErrorResponse(
             status = HttpStatus.NOT_FOUND.value(),
             error = HttpStatus.NOT_FOUND.reasonPhrase,
@@ -216,6 +219,16 @@ class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(error)
     }
 
+    @ExceptionHandler(InvalidCategoryException::class)
+    fun handleInvalidCategory(ex: InvalidCategoryException): ResponseEntity<ErrorResponse> {
+        val error = ErrorResponse(
+            status = HttpStatus.UNPROCESSABLE_ENTITY.value(),
+            error = HttpStatus.UNPROCESSABLE_ENTITY.reasonPhrase,
+            message = ex.message ?: "Categoria inválida."
+        )
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_ENTITY).body(error)
+    }
+
     @ExceptionHandler(TransactionNotFoundException::class)
     fun handleTransactionNotFound(ex: TransactionNotFoundException): ResponseEntity<ErrorResponse> {
         val error = ErrorResponse(
@@ -246,12 +259,22 @@ class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(error)
     }
 
-    @ExceptionHandler(IllegalArgumentException::class, HttpMessageNotReadableException::class)
+    @ExceptionHandler(
+        IllegalArgumentException::class,
+        HttpMessageNotReadableException::class,
+        MethodArgumentTypeMismatchException::class,
+        DateTimeException::class
+    )
     fun handleBadRequest(ex: Exception): ResponseEntity<ErrorResponse> {
+        val sanitizedMessage = when (ex) {
+            is HttpMessageNotReadableException -> "Corpo da requisição inválido ou malformado."
+            is MethodArgumentTypeMismatchException -> "Parâmetro da requisição inválido."
+            else -> ex.message ?: "Requisição inválida."
+        }
         val error = ErrorResponse(
             status = HttpStatus.BAD_REQUEST.value(),
             error = HttpStatus.BAD_REQUEST.reasonPhrase,
-            message = ex.message ?: "Requisição inválida."
+            message = sanitizedMessage
         )
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(error)
     }

@@ -45,6 +45,9 @@ class TransactionJpaEntity(
     @Column(name = "category_id")
     var categoryId: UUID?,
 
+    @Column(name = "general_category_id")
+    var generalCategoryId: UUID? = null,
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 50)
     var status: TransactionStatus,
@@ -79,6 +82,9 @@ class TransactionJpaEntity(
 
     @Column(name = "total_installments")
     var totalInstallments: Int? = null,
+
+    @Column(name = "generates_debt", nullable = false, columnDefinition = "boolean default false")
+    var generatesDebt: Boolean = false,
 
     @Column(name = "created_at", nullable = false, updatable = false)
     var createdAt: LocalDateTime = LocalDateTime.now(),

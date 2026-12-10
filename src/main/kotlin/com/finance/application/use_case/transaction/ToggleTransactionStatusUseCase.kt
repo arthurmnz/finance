@@ -2,13 +2,13 @@ package com.finance.application.use_case.transaction
 
 import com.finance.application.dto.transaction.TransactionResponse
 import com.finance.application.mapper.TransactionDtoMapper
-import com.finance.domain.entity.CreditCardInvoiceEntity
+import com.finance.application.service.AccountAccessService
+import com.finance.application.service.InvoicePaymentTransactionResolver
 import com.finance.domain.entity.TransactionEntity
 import com.finance.domain.enum.TransactionStatus
 import com.finance.domain.enum.TransactionType
 import com.finance.domain.exception.AccountNotFoundException
 import com.finance.domain.exception.TransactionNotFoundException
-import com.finance.domain.exception.UnauthorizedException
 import com.finance.domain.repository.AccountRepository
 import com.finance.domain.repository.CategoryRepository
 import com.finance.domain.repository.CreditCardInvoiceRepository
@@ -26,16 +26,21 @@ class ToggleTransactionStatusUseCase(
     private val userRepository: UserRepository,
     private val categoryRepository: CategoryRepository,
     private val creditCardInvoiceRepository: CreditCardInvoiceRepository,
-    private val creditCardRepository: CreditCardRepository
+    private val creditCardRepository: CreditCardRepository,
+    private val accountAccessService: AccountAccessService
 ) {
     @Transactional
     fun execute(userId: UUID, transactionId: UUID): TransactionResponse {
         val transaction = transactionRepository.findById(transactionId)
             ?: throw TransactionNotFoundException()
 
-        if (transaction.responsibleId != userId) {
-            throw UnauthorizedException("You can only change status of transactions you created")
-        }
+        accountAccessService.requireTransactionMutationAccess(
+            transaction = transaction,
+            userId = userId,
+            accountRepository = accountRepository,
+            creditCardRepository = creditCardRepository,
+            unauthorizedMessage = "You can only change status of transactions you created"
+        )
 
         val newStatus = if (transaction.status == TransactionStatus.COMPLETED) {
             TransactionStatus.PENDING
@@ -64,7 +69,11 @@ class ToggleTransactionStatusUseCase(
             accountRepository.save(account)
         }
 
-        val invoice = findInvoiceForPaymentTx(transaction)
+        val invoice = InvoicePaymentTransactionResolver.findInvoiceForPaymentTx(
+            tx = transaction,
+            creditCardInvoiceRepository = creditCardInvoiceRepository,
+            creditCardRepository = creditCardRepository
+        )
         if (invoice != null) {
             if (newStatus == TransactionStatus.COMPLETED) {
                 invoice.addPayment(transaction.amount)
@@ -79,30 +88,26 @@ class ToggleTransactionStatusUseCase(
             newAmount = transaction.amount,
             newDate = transaction.date,
             newCategoryId = transaction.categoryId,
-            newStatus = newStatus
+            newStatus = newStatus,
+            newGeneralCategoryId = transaction.generalCategoryId
         )
 
         val updatedTransaction = transactionRepository.save(transaction)
         val category = updatedTransaction.categoryId?.let { categoryRepository.findById(it) }
+        val parentCategory = category?.parentId?.let { categoryRepository.findById(it) }
+        val generalCategory = updatedTransaction.generalCategoryId?.let { gid ->
+            when {
+                gid == category?.id -> category
+                gid == parentCategory?.id -> parentCategory
+                else -> categoryRepository.findById(gid)
+            }
+        }
         return TransactionDtoMapper.toResponse(
             updatedTransaction,
             userRepository.findById(transaction.responsibleId),
-            category
+            category,
+            parentCategory,
+            generalCategory
         )
-    }
-
-    private fun findInvoiceForPaymentTx(tx: TransactionEntity): CreditCardInvoiceEntity? {
-        if (tx.creditCardInvoiceId != null) {
-            return creditCardInvoiceRepository.findById(tx.creditCardInvoiceId)
-        }
-        val regex = Regex("""^Pagamento fatura (.+?) \((\d{1,2})/(\d{4})\)$""")
-        val match = regex.find(tx.title) ?: return null
-        val (cardName, monthStr, yearStr) = match.destructured
-        val month = monthStr.toIntOrNull() ?: return null
-        val year = yearStr.toIntOrNull() ?: return null
-
-        val cards = creditCardRepository.findAllByOwnerId(tx.responsibleId)
-        val card = cards.find { it.name.equals(cardName.trim(), ignoreCase = true) } ?: return null
-        return creditCardInvoiceRepository.findByCardAndPeriod(card.id, month, year)
     }
 }

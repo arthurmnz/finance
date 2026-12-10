@@ -4,6 +4,7 @@ import com.finance.domain.entity.CategoryEntity
 import com.finance.domain.entity.CreditCardEntity
 import com.finance.domain.entity.TransactionEntity
 import com.finance.domain.entity.UserEntity
+import com.finance.domain.enum.CategoryLevel
 import com.finance.domain.enum.CategoryType
 import com.finance.domain.enum.TransactionStatus
 import com.finance.domain.enum.TransactionType
@@ -26,6 +27,7 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class ListCardTransactionsUseCaseTest {
 
@@ -76,6 +78,17 @@ class ListCardTransactionsUseCaseTest {
         )
         `when`(creditCardRepository.findById(card.id)).thenReturn(card)
 
+        val catAlimentacao = CategoryEntity(
+            id = UUID.randomUUID(),
+            name = "Alimentação",
+            description = null,
+            userId = user.id,
+            groupId = null,
+            type = CategoryType.EXPENSE,
+            color = "#E4FF8F",
+            icon = "🍽️",
+            level = CategoryLevel.GENERAL
+        )
         val catFood = CategoryEntity(
             id = UUID.randomUUID(),
             name = "Restaurante",
@@ -84,9 +97,12 @@ class ListCardTransactionsUseCaseTest {
             groupId = null,
             type = CategoryType.EXPENSE,
             color = "#FF0000",
-            icon = "fork"
+            icon = "fork",
+            level = CategoryLevel.SPECIFIC,
+            parentId = catAlimentacao.id
         )
-        `when`(categoryRepository.findById(catFood.id)).thenReturn(catFood)
+        `when`(categoryRepository.findByIdIn(listOf(catFood.id))).thenReturn(listOf(catFood))
+        `when`(categoryRepository.findByIdIn(listOf(catAlimentacao.id))).thenReturn(listOf(catAlimentacao))
 
         // Compra feita em 28 de outubro (fatura de novembro)
         val txOct = TransactionEntity(
@@ -129,6 +145,40 @@ class ListCardTransactionsUseCaseTest {
         assertEquals(12000, octList[0].amount)
         assertNotNull(octList[0].category)
         assertEquals("Restaurante", octList[0].category?.name)
+        assertEquals(CategoryLevel.SPECIFIC, octList[0].category?.level)
+        assertEquals(catAlimentacao.id, octList[0].category?.parentId)
+        assertEquals("Alimentação", octList[0].category?.parent?.name)
+        assertEquals(catAlimentacao.id, octList[0].generalCategoryId)
+        assertEquals(catFood.id, octList[0].specificCategoryId)
+        assertEquals("Alimentação", octList[0].generalCategory?.name)
+        assertEquals("Restaurante", octList[0].specificCategory?.name)
+
+        // Compra em Dezembro usando apenas categoria GENERAL
+        val txDecGeneralOnly = TransactionEntity(
+            title = "Feira Geral",
+            amount = 8000,
+            date = LocalDate.of(2026, 12, 5),
+            responsibleId = user.id,
+            accountId = card.accountId,
+            type = TransactionType.EXPENSE,
+            destinationAccountId = null,
+            categoryId = catAlimentacao.id,
+            status = TransactionStatus.COMPLETED,
+            creditCardId = card.id,
+            invoiceMonth = 12,
+            invoiceYear = 2026,
+            generalCategoryId = catAlimentacao.id
+        )
+        `when`(transactionRepository.findByCreditCardId(card.id)).thenReturn(listOf(txOct, txNov, txDecGeneralOnly))
+
+        val decList = useCase.execute(card.id, month = 12, year = 2026, authenticatedUserId = user.id)
+        assertEquals(1, decList.size)
+        assertEquals(catAlimentacao.id, decList[0].categoryId)
+        assertEquals(catAlimentacao.id, decList[0].generalCategoryId)
+        assertNull(decList[0].specificCategoryId)
+        assertEquals("Alimentação", decList[0].generalCategory?.name)
+        assertNull(decList[0].specificCategory)
+        assertEquals("Alimentação", decList[0].category?.name)
     }
 
     @Test

@@ -21,6 +21,10 @@ data class TransactionResponse(
     val destinationAccountId: UUID?,
     val categoryId: UUID?,
     val category: CategorySummaryResponse? = null,
+    val generalCategoryId: UUID? = null,
+    val specificCategoryId: UUID? = null,
+    val generalCategory: CategorySummaryResponse? = null,
+    val specificCategory: CategorySummaryResponse? = null,
     val status: TransactionStatus,
     val recurrenceGroupId: UUID?,
     val recurrenceFrequency: RecurrenceFrequency?,
@@ -32,6 +36,7 @@ data class TransactionResponse(
     val invoiceYear: Int? = null,
     val installmentNumber: Int? = null,
     val totalInstallments: Int? = null,
+    val generatesDebt: Boolean = false,
     val createdAt: LocalDateTime,
     val updatedAt: LocalDateTime
 )

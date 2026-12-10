@@ -38,4 +38,14 @@ out/
 
 ### Kotlin ###
 .kotlin
+
+### Environment files ###
 .env
+.env.staging
+.env.prod
+.env.*
+!.env.example
+
+### code Agents ###
+.agents
+

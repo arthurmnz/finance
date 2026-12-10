@@ -17,6 +17,7 @@ class TransactionMapper {
             type = jpaEntity.type,
             destinationAccountId = jpaEntity.destinationAccountId,
             categoryId = jpaEntity.categoryId,
+            generalCategoryId = jpaEntity.generalCategoryId,
             status = jpaEntity.status,
             recurrenceGroupId = jpaEntity.recurrenceGroupId,
             recurrenceFrequency = jpaEntity.recurrenceFrequency,
@@ -28,6 +29,7 @@ class TransactionMapper {
             invoiceYear = jpaEntity.invoiceYear,
             installmentNumber = jpaEntity.installmentNumber,
             totalInstallments = jpaEntity.totalInstallments,
+            generatesDebt = jpaEntity.generatesDebt,
             createdAt = jpaEntity.createdAt,
             updatedAt = jpaEntity.updatedAt
         )
@@ -44,6 +46,7 @@ class TransactionMapper {
             type = domainEntity.type,
             destinationAccountId = domainEntity.destinationAccountId,
             categoryId = domainEntity.categoryId,
+            generalCategoryId = domainEntity.generalCategoryId,
             status = domainEntity.status,
             recurrenceGroupId = domainEntity.recurrenceGroupId,
             recurrenceFrequency = domainEntity.recurrenceFrequency,
@@ -55,6 +58,7 @@ class TransactionMapper {
             invoiceYear = domainEntity.invoiceYear,
             installmentNumber = domainEntity.installmentNumber,
             totalInstallments = domainEntity.totalInstallments,
+            generatesDebt = domainEntity.generatesDebt,
             createdAt = domainEntity.createdAt,
             updatedAt = domainEntity.updatedAt
         )

@@ -8,6 +8,7 @@ import com.finance.application.dto.credit_card.PayInvoiceRequest
 import com.finance.application.dto.credit_card.UpdateCreditCardRequest
 import com.finance.application.dto.credit_card.UpdateInvoiceRevolvingRequest
 import com.finance.application.dto.group.GroupUserSummary
+import com.finance.application.mapper.CategoryBatchLoader
 import com.finance.application.mapper.TransactionDtoMapper
 import com.finance.domain.entity.CreditCardEntity
 import com.finance.domain.entity.CreditCardGroupRequestEntity
@@ -48,14 +49,15 @@ class CreditCardService(
     private val groupMemberRepository: GroupMemberRepository,
     private val groupService: GroupService,
     private val userRepository: UserRepository,
-    private val categoryRepository: CategoryRepository
+    private val categoryRepository: CategoryRepository,
+    private val accountAccessService: AccountAccessService
 ) {
 
     @Transactional
     fun create(request: CreateCreditCardRequest, userId: UUID): CreditCardResponse {
         val account = accountRepository.findById(request.accountId) ?: throw AccountNotFoundException()
-        if (account.ownerId != userId) {
-            throw AccessDeniedException("Você só pode vincular o cartão a uma conta sua.")
+        if (account.isJoint || account.ownerId != userId) {
+            throw AccessDeniedException("Você só pode vincular o cartão a uma conta individual sua.")
         }
         val card = CreditCardEntity(
             ownerId = userId,
@@ -76,8 +78,8 @@ class CreditCardService(
             throw AccessDeniedException("Você só pode editar seus próprios cartões.")
         }
         val account = accountRepository.findById(request.accountId) ?: throw AccountNotFoundException()
-        if (account.ownerId != userId) {
-            throw AccessDeniedException("Você só pode vincular o cartão a uma conta sua.")
+        if (account.isJoint || account.ownerId != userId) {
+            throw AccessDeniedException("Você só pode vincular o cartão a uma conta individual sua.")
         }
         card.update(
             newName = request.name,
@@ -201,7 +203,7 @@ class CreditCardService(
 
     @Transactional(readOnly = true)
     fun getInvoice(cardId: UUID, month: Int, year: Int, userId: UUID): CreditCardInvoiceResponse {
-        require(month in 1..12) { "Mês inválido." }
+        TransactionInputValidator.validateInvoicePeriod(month, year)
         val card = requireCardAccess(cardId, userId)
         val users = userCache()
         return buildInvoiceResponse(card, month, year, users)
@@ -209,10 +211,11 @@ class CreditCardService(
 
     @Transactional
     fun payInvoice(cardId: UUID, month: Int, year: Int, request: PayInvoiceRequest, userId: UUID): CreditCardInvoiceResponse {
-        require(month in 1..12) { "Mês inválido." }
+        TransactionInputValidator.validateInvoicePeriod(month, year)
         val card = requireCardAccess(cardId, userId)
         val targetAccountId = request.accountId ?: card.accountId
         val account = accountRepository.findById(targetAccountId) ?: throw AccountNotFoundException("Conta para pagamento não encontrada.")
+        accountAccessService.requireAccess(account, userId, "Você não tem acesso à conta informada para pagamento da fatura.")
 
         val invoice = invoiceRepository.findByCardAndPeriod(cardId, month, year)
             ?: CreditCardInvoiceEntity(creditCardId = cardId, month = month, year = year)
@@ -264,7 +267,7 @@ class CreditCardService(
 
     @Transactional
     fun updateInvoiceRevolving(cardId: UUID, month: Int, year: Int, request: UpdateInvoiceRevolvingRequest, userId: UUID): CreditCardInvoiceResponse {
-        require(month in 1..12) { "Mês inválido." }
+        TransactionInputValidator.validateInvoicePeriod(month, year)
         val card = requireCardAccess(cardId, userId)
         val invoice = invoiceRepository.findByCardAndPeriod(cardId, month, year)
             ?: CreditCardInvoiceEntity(creditCardId = cardId, month = month, year = year)
@@ -310,45 +313,55 @@ class CreditCardService(
 
         val allPayments = (directPayments + legacyPayments).distinctBy { it.id }
 
-        val completedPaymentsTotal = allPayments.filter { it.status == TransactionStatus.COMPLETED }.sumOf { it.amount }
-        val effectivePaid = if (invoiceEntity != null) {
+        val completedPaymentsTotalLong = allPayments
+            .filter { it.status == TransactionStatus.COMPLETED }
+            .sumOf { it.amount.toLong() }
+        val completedPaymentsTotal = completedPaymentsTotalLong.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val paidLong = if (invoiceEntity != null) {
             if (invoiceEntity.paidAmount != completedPaymentsTotal) {
                 invoiceEntity.setPaidAmount(completedPaymentsTotal)
                 invoiceEntity = invoiceRepository.save(invoiceEntity)
             }
-            invoiceEntity.paidAmount
+            invoiceEntity.paidAmount.toLong()
         } else {
-            completedPaymentsTotal
+            completedPaymentsTotalLong
         }
 
-        val purchasesAmount = txs.sumOf { if (it.type == TransactionType.INCOME) -it.amount else it.amount }.coerceAtLeast(0)
+        val purchasesAmountLong = txs
+            .sumOf { (if (it.type == TransactionType.INCOME) -it.amount else it.amount).toLong() }
+            .coerceAtLeast(0L)
         val carriedOver = invoiceEntity?.carriedOverAmount ?: 0
         val revolving = invoiceEntity?.revolvingInterestAmount ?: 0
-        val paid = effectivePaid
-        val total = purchasesAmount + carriedOver + revolving
-        val remaining = (total - paid).coerceAtLeast(0)
+        val totalLong = purchasesAmountLong + carriedOver.toLong() + revolving.toLong()
+        val remainingLong = (totalLong - paidLong).coerceAtLeast(0L)
+
+        val purchasesAmount = purchasesAmountLong.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val paid = paidLong.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val total = totalLong.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        val remaining = remainingLong.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
 
         val ym = YearMonth.of(year, month)
         val dueDate = LocalDate.of(year, month, card.dueDay.coerceAtMost(ym.lengthOfMonth()))
-        val closingYm = if (card.dueDay < card.closingDay) ym.minusMonths(1) else ym
-        val closingDate = LocalDate.of(closingYm.year, closingYm.monthValue, card.closingDay.coerceAtMost(closingYm.lengthOfMonth()))
+        val closingDate = card.invoiceClosingDate(ym)
 
         val today = LocalDate.now()
         val status = when {
-            total > 0 && remaining == 0 -> "PAID"
-            paid > 0 && remaining > 0 -> "PARTIALLY_PAID"
+            totalLong > 0L && remainingLong == 0L -> "PAID"
+            paidLong > 0L && remainingLong > 0L -> "PARTIALLY_PAID"
             !today.isBefore(closingDate) -> "CLOSED"
             else -> "OPEN"
         }
 
         val byResponsible = txs.groupBy { it.responsibleId }.mapNotNull { (uid, list) ->
             val u = users[uid] ?: return@mapNotNull null
-            val sum = list.sumOf { if (it.type == TransactionType.INCOME) -it.amount else it.amount }
+            val sum = list
+                .sumOf { (if (it.type == TransactionType.INCOME) -it.amount else it.amount).toLong() }
+                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong())
+                .toInt()
             CreditCardInvoiceResponse.ResponsibleSummary(user = toUserSummary(u), amount = sum)
         }.sortedByDescending { it.amount }
 
-        val invoiceCategoryIds = txs.mapNotNull { it.categoryId }.distinct()
-        val invoiceCategoryMap = invoiceCategoryIds.mapNotNull { categoryRepository.findById(it) }.associateBy { it.id }
+        val invoiceCategoryMap = CategoryBatchLoader.loadForTransactions(categoryRepository, txs)
 
         val paymentsResponse = allPayments.sortedByDescending { it.date }.map {
             TransactionDtoMapper.toResponse(it, users[it.responsibleId])
@@ -367,7 +380,12 @@ class CreditCardService(
             paidAmount = paid,
             remainingAmount = remaining,
             status = status,
-            transactions = txs.map { TransactionDtoMapper.toResponse(it, users[it.responsibleId], invoiceCategoryMap[it.categoryId]) },
+            transactions = txs.map { tx ->
+                val cat = tx.categoryId?.let { invoiceCategoryMap[it] }
+                val parent = cat?.parentId?.let { invoiceCategoryMap[it] }
+                val generalCat = tx.generalCategoryId?.let { invoiceCategoryMap[it] }
+                TransactionDtoMapper.toResponse(tx, users[tx.responsibleId], cat, parent, generalCat)
+            },
             byResponsible = byResponsible,
             payments = paymentsResponse
         )
@@ -382,15 +400,17 @@ class CreditCardService(
         // Regra 3:
         // - Compras à vista e parceladas (isInfinite == false) comprometem o limite total (todas as parcelas, atuais e futuras).
         // - Assinaturas (isInfinite == true) comprometem o limite apenas até a fatura atual (currentYm).
-        val committedPurchases = allTxs.filter { tx ->
+        val committedPurchasesLong = allTxs.filter { tx ->
             if (!tx.isInfinite) true
             else effectiveInvoicePeriod(card, tx) <= currentYm
-        }.sumOf { if (it.type == TransactionType.INCOME) -it.amount else it.amount }
+        }.sumOf { (if (it.type == TransactionType.INCOME) -it.amount else it.amount).toLong() }
 
-        val totalRevolvingInterest = allInvoices.sumOf { it.revolvingInterestAmount }
-        val totalPaid = allInvoices.sumOf { it.paidAmount }
-        val usedLimit = (committedPurchases + totalRevolvingInterest - totalPaid).coerceAtLeast(0)
-        val availableLimit = (card.limitAmount - usedLimit).coerceAtLeast(0)
+        val totalRevolvingInterestLong = allInvoices.sumOf { it.revolvingInterestAmount.toLong() }
+        val totalPaidLong = allInvoices.sumOf { it.paidAmount.toLong() }
+        val usedLimitLong = (committedPurchasesLong + totalRevolvingInterestLong - totalPaidLong).coerceAtLeast(0L)
+        val availableLimitLong = (card.limitAmount.toLong() - usedLimitLong).coerceAtLeast(0L)
+        val usedLimit = usedLimitLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val availableLimit = availableLimitLong.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
         val currentInvoiceView = buildInvoiceResponse(card, currentYm.monthValue, currentYm.year, users)
 

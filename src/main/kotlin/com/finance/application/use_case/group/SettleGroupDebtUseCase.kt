@@ -3,6 +3,7 @@ package com.finance.application.use_case.group
 import com.finance.application.dto.group.DebtSettlementResponse
 import com.finance.application.dto.group.GroupUserSummary
 import com.finance.application.dto.group.SettleDebtRequest
+import com.finance.application.service.AccountAccessService
 import com.finance.domain.entity.DebtSettlementEntity
 import com.finance.domain.entity.TransactionEntity
 import com.finance.domain.enum.TransactionStatus
@@ -29,7 +30,8 @@ class SettleGroupDebtUseCase(
     private val accountRepository: AccountRepository,
     private val transactionRepository: TransactionRepository,
     private val debtSettlementRepository: DebtSettlementRepository,
-    private val userRepository: UserRepository
+    private val userRepository: UserRepository,
+    private val accountAccessService: AccountAccessService
 ) {
     @Transactional
     fun execute(groupId: UUID, userId: UUID, request: SettleDebtRequest): DebtSettlementResponse {
@@ -41,6 +43,14 @@ class SettleGroupDebtUseCase(
         }
         if (request.targetMonth !in 1..12) {
             throw InvalidTransactionException("Mês alvo inválido.")
+        }
+        if (request.targetYear !in 1970..2100) {
+            throw InvalidTransactionException("Ano de referência inválido.")
+        }
+
+        val cleanNotes = request.notes?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanNotes != null && cleanNotes.length > 500) {
+            throw InvalidTransactionException("A observação deve ter no máximo 500 caracteres.")
         }
 
         val group = groupRepository.findById(groupId) ?: throw GroupNotFoundException()
@@ -57,9 +67,23 @@ class SettleGroupDebtUseCase(
         val destAccount = accountRepository.findById(request.destinationAccountId)
             ?: throw AccountNotFoundException("Conta de destino não encontrada.")
 
-        if (sourceAccount.ownerId != userId) {
-            throw AccessDeniedException("A conta de origem deve pertencer a você.")
+        if (sourceAccount.isJoint) {
+            if (sourceAccount.groupId != groupId) {
+                throw AccessDeniedException("A conta de origem deve pertencer a você.")
+            }
+            throw InvalidTransactionException("Acerto de dívida entre membros deve ser feito apenas com contas individuais.")
         }
+        if (destAccount.isJoint) {
+            if (destAccount.groupId != groupId) {
+                throw AccessDeniedException("A conta de destino deve pertencer ao credor.")
+            }
+            throw InvalidTransactionException("Acerto de dívida entre membros deve ser feito apenas com contas individuais.")
+        }
+        accountAccessService.requireTransferSourceAccess(
+            sourceAccount,
+            userId,
+            "A conta de origem deve pertencer a você."
+        )
         if (destAccount.ownerId != request.creditorId) {
             throw AccessDeniedException("A conta de destino deve pertencer ao credor.")
         }
@@ -91,7 +115,7 @@ class SettleGroupDebtUseCase(
             targetYear = request.targetYear,
             date = LocalDate.now(),
             transactionId = savedTx.id,
-            notes = request.notes
+            notes = cleanNotes
         )
         val savedSettlement = debtSettlementRepository.save(settlement)
 
@@ -115,6 +139,7 @@ class SettleGroupDebtUseCase(
             date = savedSettlement.date,
             transactionId = savedSettlement.transactionId,
             notes = savedSettlement.notes,
+            isForgiveness = savedSettlement.isForgiveness,
             createdAt = savedSettlement.createdAt
         )
     }

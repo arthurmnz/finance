@@ -1,0 +1,9 @@
+.env
+.env.*
+.git
+.gradle
+build
+.idea
+.kotlin
+.agents
+.agent
