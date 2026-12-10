@@ -20,6 +20,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    networks:
+      - default
 
   app:
     build: .
@@ -52,6 +54,17 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      default:
+      shared_net:
+        aliases:
+          - finance-api
+
+networks:
+  default:
+  shared_net:
+    name: ${SHARED_NETWORK:-homelab-prod-net}
+    external: true
 
 volumes:
   postgres_data:
